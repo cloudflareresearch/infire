@@ -1,0 +1,20 @@
+[package]
+name = "infire-model-bundle"
+version = { workspace = true }
+edition = { workspace = true }
+license.workspace = true
+
+[dependencies]
+memmap2 = { workspace = true }
+safetensors = { workspace = true }
+half = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokenizers = { workspace = true }
+cuda-jit = { workspace = true }
+anyhow = { workspace = true, optional = true }
+threadpool = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

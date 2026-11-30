@@ -1,0 +1,24 @@
+[package]
+name = "infire"
+version = { workspace = true }
+edition = { workspace = true }
+license.workspace = true
+
+[features]
+disagg-pd = ["cuda-jit/disagg-pd"]
+
+[dependencies]
+arrayvec = { workspace = true }
+cuda-jit = { workspace = true }
+infire-model-bundle = { workspace = true }
+thiserror = { workspace = true }
+half = { workspace = true }
+fixedbitset = { workspace = true }
+itertools = { workspace = true }
+vec1 = { workspace = true }
+
+[dev-dependencies]
+rand = { workspace = true }
+infire-server = { workspace = true }
+cuda-jit = { workspace = true, features = ["test_utils"] }
+

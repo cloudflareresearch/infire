@@ -1,0 +1,17 @@
+[package]
+name = "cuda-jit"
+version = { workspace = true }
+edition = { workspace = true }
+license.workspace = true
+
+[features]
+disagg-pd = []
+test_utils = []
+
+[dependencies]
+cudarc = { version = "0.17.8", default-features = false, features = ["cuda-13000", "f16", "driver", "cublaslt", "dynamic-loading", "nvrtc", "nccl", "runtime"] }
+nvtx = { version = "1.3" }
+
+allocator-api2 = { workspace = true }
+thiserror = { workspace = true }
+half = { workspace = true }

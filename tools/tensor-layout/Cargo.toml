@@ -1,0 +1,12 @@
+[package]
+name = "tensor-layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+infire-model-bundle = { workspace = true }
+serde_json = { workspace = true }

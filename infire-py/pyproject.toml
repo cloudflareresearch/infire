@@ -1,0 +1,30 @@
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "infire"
+version = "2025.4.0"
+description = "Python bindings for infire - Fast LLM inference engine"
+readme = "README.md"
+license = "Apache-2.0"
+# Keep this copy in sync with ../THIRD_PARTY_NOTICES.md; maturin rejects parent paths.
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+requires-python = ">=3.13"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-asyncio", "ruff", "mypy"]
+
+[tool.maturin]
+module-name = "infire"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

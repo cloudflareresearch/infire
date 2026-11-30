@@ -1,0 +1,49 @@
+[package]
+name = "infire-server"
+description = "inference server"
+publish.workspace = true
+license.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[features]
+disagg-pd = ["dep:mooncake-rs", "dep:sha2", "infire/disagg-pd", "tokio/time"]
+
+[dependencies]
+async-trait = { workspace = true }
+half = { workspace = true }
+infire = { workspace = true }
+cuda-jit = { workspace = true }
+infire-model-bundle = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokenizers = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+foundations = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+http-body-util = { workspace = true }
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+chrono = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tokio-stream = { workspace = true }
+minijinja = { workspace = true }
+sha2 = { workspace = true, optional = true }
+mooncake-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+hyper = { workspace = true, features = ["client"] }
+futures = { workspace = true }
+
+[[bin]]
+name = "infire-server"
+doc = false
+
+[[bin]]
+name = "infire-server-router"
+path = "src/bin/infire-server-router.rs"
+required-features = ["disagg-pd"]
+doc = false
