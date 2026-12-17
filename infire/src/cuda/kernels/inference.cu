@@ -28,6 +28,18 @@ typedef int32_t i32;
 
 typedef u32 usize;
 
+// Qwen2 Q/K/V projection biases are added before RoPE and cache writes.
+template <usize COLS>
+__global__ void add_qkv_bias(bf16 *__restrict__ qkv,
+                            const bf16 *__restrict__ bias,
+                            const __grid_constant__ usize stride) {
+  const usize col = blockIdx.y * blockDim.x + threadIdx.x;
+  if (col < COLS) {
+    const usize offset = blockIdx.x * stride + col;
+    qkv[offset] = __hadd(qkv[offset], bias[col]);
+  }
+}
+
 #include "peer_allreduce.cuh"
 
 #include "ptx.cuh"

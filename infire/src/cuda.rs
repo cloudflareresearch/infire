@@ -1313,6 +1313,15 @@ pub fn new_cuda_executor(
                 gpu_memory_limit,
                 enable_native_prefill,
             )?),
+            (ModelType::Qwen2, DType::Bfloat16) => Box::new(CudaExecutor::<Qwen2, bf16>::new(
+                model,
+                task_limit,
+                max_batch_size,
+                tensor_parallelism,
+                pipeline_parallelism,
+                gpu_memory_limit,
+                enable_native_prefill,
+            )?),
             (arch, dtype) => unimplemented!("Model architecture: {arch:?}; torch dtype: {dtype:?}"),
         },
     )

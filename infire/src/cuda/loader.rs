@@ -1,6 +1,7 @@
 mod kimi_k2;
 mod llama3;
 mod llama4;
+mod qwen2;
 
 use std::collections::HashSet;
 

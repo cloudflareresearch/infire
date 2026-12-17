@@ -8,6 +8,7 @@ use crate::cuda::BatchInfo;
 use crate::cuda::compute_tensors::CudaComputeTensors;
 use crate::cuda::context::{CudaContext, CudaContextSet, WorkStreamSet};
 use crate::cuda::kernels::attention::{AttentionKernelLauncher, AttentionKind};
+use crate::cuda::kernels::qkv_bias::QkvBiasKernelLauncher;
 use crate::cuda::kernels::rope::{KqNormStyle, RopeKernelLauncher, RopeStyle};
 use crate::cuda::kernels::rope_scatter::FusedRopeScatterKernelLauncher;
 use crate::cuda::kernels::scatter_key::ScatterKeyKernelLauncher;
@@ -21,6 +22,8 @@ use cuda_jit::CudaPageLockedAlloc;
 
 struct SelfAttentionPhase<C: GpuDTypeSupport> {
     qkv_proj: Vec<TensorView<C>>,
+    qkv_bias: Vec<TensorView<C>>,
+    add_qkv_bias: Option<QkvBiasKernelLauncher<C>>,
 
     o_proj: Vec<TensorView<C>>,
 
@@ -67,6 +70,7 @@ pub struct SelfAttentionPhaseBuilder<C: GpuDTypeSupport> {
 
     rope_style: RopeStyle,
     skip_reduce_for_fused_rms: bool,
+    add_qkv_bias: Option<QkvBiasKernelLauncher<C>>,
 }
 
 impl<C: GpuDTypeSupport> SelfAttentionPhaseBuilder<C> {
@@ -181,12 +185,15 @@ impl<C: GpuDTypeSupport> SelfAttentionPhaseBuilder<C> {
 
             rope_style,
             skip_reduce_for_fused_rms,
+            add_qkv_bias: cfg
+                .qkv_bias()
+                .then(|| QkvBiasKernelLauncher::new(q_len + 2 * kv_len)),
         }
     }
 }
 
 fn append_qk_rows_as_regular_rope<C: Copy>(
-    out: &mut CudaPageLockedVec<C>,
+    out: &mut impl Extend<C>,
     weights: &[C],
     row_start: usize,
     rows: usize,
@@ -207,8 +214,38 @@ fn append_qk_rows_as_regular_rope<C: Copy>(
             head_start + half_head_dim + head_row / 2
         };
         let src_offset = src_row * cols;
-        out.extend_from_slice(&weights[src_offset..src_offset + cols]);
+        out.extend(weights[src_offset..src_offset + cols].iter().copied());
     }
+}
+
+fn pack_qkv_bias<C: Copy>(
+    q: &[C],
+    k: &[C],
+    v: &[C],
+    shard: usize,
+    tp: usize,
+    head_dim: usize,
+    rope_style: RopeStyle,
+) -> Vec<C> {
+    assert!(tp > 0 && shard < tp);
+    assert_eq!(q.len() % tp, 0);
+    assert_eq!(k.len() % tp, 0);
+    assert_eq!(k.len(), v.len());
+    let q_len = q.len() / tp;
+    let kv_len = k.len() / tp;
+    let q_offset = shard * q_len;
+    let kv_offset = shard * kv_len;
+    let mut packed = Vec::with_capacity(q_len + 2 * kv_len);
+    if rope_style == RopeStyle::Neox {
+        // Apply exactly the same per-head permutation as the Q/K weights.
+        append_qk_rows_as_regular_rope(&mut packed, q, q_offset, q_len, 1, head_dim);
+        append_qk_rows_as_regular_rope(&mut packed, k, kv_offset, kv_len, 1, head_dim);
+    } else {
+        packed.extend_from_slice(&q[q_offset..q_offset + q_len]);
+        packed.extend_from_slice(&k[kv_offset..kv_offset + kv_len]);
+    }
+    packed.extend_from_slice(&v[kv_offset..kv_offset + kv_len]);
+    packed
 }
 
 impl<C: GpuDTypeSupport> TransformLoaderInfo<C> for SelfAttentionPhaseBuilder<C> {
@@ -217,6 +254,9 @@ impl<C: GpuDTypeSupport> TransformLoaderInfo<C> for SelfAttentionPhaseBuilder<C>
             &self.attn as &dyn KernelLauncher,
             &self.prefill as &dyn KernelLauncher,
         ]);
+        if let Some(bias) = &self.add_qkv_bias {
+            kernels.insert(bias as &dyn KernelLauncher);
+        }
 
         if let Some(fused) = &self.fused_rope_scatter {
             // The fused kernel subsumes rope + scatter_key + scatter_value, so
@@ -272,6 +312,22 @@ impl<C: GpuDTypeSupport, A: CudaLoader> TransformLoader<C, A> for SelfAttentionP
         let k_proj = k_proj.data()?;
         let v_proj = v_proj.data()?;
         let o_proj = o_proj.data()?;
+        let bias_tensors = if cfg.qkv_bias() {
+            let name = |suffix: &str| format!("layers.{}.self_attn.{suffix}.bias", s.layer_idx);
+            Some((
+                A::get_prefixed_tensor(bundle, name("q_proj"), &[q_len])?,
+                A::get_prefixed_tensor(bundle, name("k_proj"), &[kv_len])?,
+                A::get_prefixed_tensor(bundle, name("v_proj"), &[kv_len])?,
+            ))
+        } else {
+            None
+        };
+        let bias_data = bias_tensors
+            .as_ref()
+            .map(|(q, k, v)| -> Result<(&[C], &[C], &[C])> {
+                Ok((q.data()?, k.data()?, v.data()?))
+            })
+            .transpose()?;
 
         // Bundle-free locals so the per-shard closure can run on its own thread
         // (ModelBundle is !Sync; the extracted &[C] weight slices are Sync).
@@ -284,6 +340,7 @@ impl<C: GpuDTypeSupport, A: CudaLoader> TransformLoader<C, A> for SelfAttentionP
 
         struct AttnShard<C: GpuDTypeSupport> {
             qkv_proj: TensorView<C>,
+            qkv_bias: Option<TensorView<C>>,
             o_proj: TensorView<C>,
             qkv: TensorView<C>,
             temp_hs: TensorView<C>,
@@ -330,6 +387,16 @@ impl<C: GpuDTypeSupport, A: CudaLoader> TransformLoader<C, A> for SelfAttentionP
                 &proj_data,
                 [shard_q_len + 2 * shard_kv_len, hidden_size],
             )?;
+            let qkv_bias = if let Some((q, k, v)) = bias_data {
+                let packed = pack_qkv_bias(q, k, v, shard, tp, head_dim, rope_style);
+                Some(TensorView::load(
+                    gpu.main_stream(),
+                    &packed,
+                    [packed.len()],
+                )?)
+            } else {
+                None
+            };
 
             let mut o_proj_data = Vec::with_capacity(hidden_size * shard_q_len);
             for row in 0..hidden_size {
@@ -347,6 +414,7 @@ impl<C: GpuDTypeSupport, A: CudaLoader> TransformLoader<C, A> for SelfAttentionP
 
             Ok(AttnShard {
                 qkv_proj,
+                qkv_bias,
                 o_proj: o_proj_tens,
                 qkv,
                 temp_hs,
@@ -354,12 +422,16 @@ impl<C: GpuDTypeSupport, A: CudaLoader> TransformLoader<C, A> for SelfAttentionP
         })?;
 
         let mut qkv_proj = Vec::with_capacity(tp);
+        let mut qkv_bias = Vec::new();
         let mut o_proj_shards = Vec::with_capacity(tp);
         let mut qkv = Vec::with_capacity(tp);
         let mut temp_hs = Vec::with_capacity(tp);
 
         for shard in shards {
             qkv_proj.push(shard.qkv_proj);
+            if let Some(bias) = shard.qkv_bias {
+                qkv_bias.push(bias);
+            }
             o_proj_shards.push(shard.o_proj);
             qkv.push(shard.qkv);
             temp_hs.push(shard.temp_hs);
@@ -367,6 +439,8 @@ impl<C: GpuDTypeSupport, A: CudaLoader> TransformLoader<C, A> for SelfAttentionP
 
         Ok(Box::new(SelfAttentionPhase {
             qkv_proj,
+            qkv_bias,
+            add_qkv_bias: s.add_qkv_bias,
             o_proj: o_proj_shards,
 
             cache_layer: s.cache_config,
@@ -569,6 +643,17 @@ impl<C: GpuDTypeSupport> SelfAttentionPhase<C> {
             batch.size,
             &streams[0],
         )?;
+        if let Some(bias) = &self.add_qkv_bias {
+            unsafe {
+                bias.launch(
+                    &ctx.kernels,
+                    &streams[0],
+                    &qkv,
+                    &self.qkv_bias[shard],
+                    batch.size,
+                )?;
+            }
+        }
 
         self.prepare_qkv(
             shard,
@@ -644,5 +729,23 @@ impl<C: GpuDTypeSupport> Transform<C> for SelfAttentionPhase<C> {
                 Ok(self.temp_hs_shard(rank, rank, batch.size))
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn qwen2_bias_shards_follow_neox_weight_permutation() {
+        let q: Vec<_> = (0..16).collect();
+        let k: Vec<_> = (100..108).collect();
+        let v: Vec<_> = (200..208).collect();
+        assert_eq!(
+            pack_qkv_bias(&q, &k, &v, 1, 2, 4, RopeStyle::Neox),
+            [
+                8, 10, 9, 11, 12, 14, 13, 15, 104, 106, 105, 107, 204, 205, 206, 207
+            ]
+        );
     }
 }

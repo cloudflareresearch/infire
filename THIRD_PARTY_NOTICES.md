@@ -1,5 +1,17 @@
 # Third-Party Notices
 
+## Qwen2.5 configuration and chat template
+
+`infire-model-bundle/tests/qwen2_5-0_5b-config.json` and
+`infire-server/testdata/chat_template_qwen2.jinja` are test fixtures from
+[`Qwen/Qwen2.5-0.5B-Instruct`](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct),
+retrieved on 2026-12-17.
+
+Copyright 2024 Alibaba Cloud
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and
+the [checkpoint license](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/blob/main/LICENSE).
+
 ## sgl-attn FlashAttention-3
 
 Infire's native NVRTC attention kernels incorporate techniques derived from `sgl-project/sgl-attn` at commit `65c54cc5a6d29fee56036484c749bc5b8e00fd66`.

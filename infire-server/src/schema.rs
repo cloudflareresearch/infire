@@ -86,6 +86,7 @@ impl ChatTemplate<'_> {
                 }
                 ModelType::Llama4Text => (),
                 ModelType::Mistral => (),
+                ModelType::Qwen2 => (),
                 ModelType::KimiK2 => (),
             }
         }
@@ -114,6 +115,7 @@ impl ChatTemplate<'_> {
             }
 
             ModelType::Mistral => {} // Mistral doesn't do tool calls
+            ModelType::Qwen2 => {}   // Qwen tool-call extraction is not yet supported.
             ModelType::KimiK2 => {}  // Tool-call parsing not yet wired for Kimi
         }
 
@@ -343,8 +345,13 @@ impl Prompt {
                         .encode_fast(rendered_chat, false)
                         .map_err(|error| PromptTokenizeError::Processing(error.to_string()))?
                 } else {
+                    let bos = if chat_template.model_type == ModelType::Qwen2 {
+                        ""
+                    } else {
+                        &chat_template.bos
+                    };
                     tokenizer
-                        .encode_fast(chat_template.bos.clone() + prompt, false)
+                        .encode_fast(bos.to_owned() + prompt, false)
                         .map_err(|error| PromptTokenizeError::Processing(error.to_string()))?
                 }
             }
@@ -618,5 +625,58 @@ mod test {
                 Err(PromptTokenizeError::Processing(_))
             ));
         }
+    }
+
+    #[test]
+    fn qwen2_chat_template_preserves_roles() {
+        let template = ChatTemplate::new(
+            include_str!("../testdata/chat_template_qwen2.jinja").into(),
+            "<|endoftext|>".into(),
+            ModelType::Qwen2,
+        )
+        .unwrap();
+        let messages = vec![
+            Message {
+                role: Role::System,
+                content: "Be concise.".into(),
+            },
+            Message {
+                role: Role::User,
+                content: "Hello".into(),
+            },
+        ];
+        assert_eq!(
+            template.apply(&messages, &[]).unwrap(),
+            "<|im_start|>system\nBe concise.<|im_end|>\n<|im_start|>user\nHello<|im_end|>\n<|im_start|>assistant\n"
+        );
+    }
+
+    #[test]
+    fn qwen2_completion_does_not_insert_bos() {
+        use tokenizers::models::wordlevel::WordLevel;
+
+        let model = WordLevel::builder()
+            .vocab(
+                [
+                    ("[UNK]".to_owned(), 0),
+                    ("hello".to_owned(), 1),
+                    ("<|endoftext|>hello".to_owned(), 2),
+                ]
+                .into_iter()
+                .collect(),
+            )
+            .unk_token("[UNK]".into())
+            .build()
+            .unwrap();
+        let tokenizer = Tokenizer::new(model);
+        let template = ChatTemplate::new(
+            "{{ bos_token }}".into(),
+            "<|endoftext|>".into(),
+            ModelType::Qwen2,
+        )
+        .unwrap();
+        let prompt: Prompt =
+            serde_json::from_value(serde_json::json!({"prompt": "hello"})).unwrap();
+        assert_eq!(prompt.tokenize(&template, &tokenizer, None).unwrap(), [1]);
     }
 }

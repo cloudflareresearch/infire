@@ -11,6 +11,7 @@ pub mod merge_params;
 pub mod mla;
 pub mod peer_allreduce;
 pub mod peer_reduce_rms;
+pub(crate) mod qkv_bias;
 pub mod rmsnorm;
 pub mod rope;
 pub mod rope_scatter;

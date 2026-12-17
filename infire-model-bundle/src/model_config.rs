@@ -56,6 +56,33 @@ impl ModelConfig {
             let kimi_json = json.get("text_config").unwrap_or(&json).clone();
             cfg.kimik2_specific = serde_json::from_value::<Kimi2SpecificConfig>(kimi_json).ok();
         }
+        if cfg.model_type == ModelType::Qwen2 {
+            let text_config = json.get("text_config").unwrap_or(&json);
+            let unsupported = if text_config
+                .get("use_sliding_window")
+                .and_then(|v| v.as_bool())
+                == Some(true)
+            {
+                Some("Qwen2 sliding-window attention is not supported")
+            } else if text_config
+                .get("rope_scaling")
+                .is_some_and(|v| !v.is_null())
+            {
+                Some("Qwen2 requires unscaled RoPE")
+            } else if text_config
+                .get("quantization_config")
+                .is_some_and(|v| !v.is_null())
+            {
+                Some("Qwen2 quantized checkpoints are not supported")
+            } else if cfg.torch_dtype != DType::Bfloat16 {
+                Some("Qwen2 requires BF16 weights")
+            } else {
+                None
+            };
+            if let Some(message) = unsupported {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+            }
+        }
 
         Ok(cfg)
     }
@@ -98,6 +125,7 @@ impl ModelConfig {
             ModelType::Llama4Text => Some(4),
             ModelType::Llama => None,
             ModelType::Mistral => None,
+            ModelType::Qwen2 => None,
             ModelType::KimiK2 => None,
         }
     }
@@ -135,6 +163,10 @@ impl ModelConfig {
         self.llama3_specific
             .map(|c| c.tie_word_embeddings)
             .unwrap_or(false)
+    }
+
+    pub fn qkv_bias(&self) -> bool {
+        self.model_type == ModelType::Qwen2
     }
 }
 
@@ -222,6 +254,7 @@ pub enum ModelType {
     Llama,
     Llama4Text,
     Mistral,
+    Qwen2,
     KimiK2,
 }
 
@@ -254,6 +287,64 @@ where
         match Deserialize::deserialize(deserializer)? {
             Self::Single(e) => Ok(vec![e]),
             Self::Vec(v) => Ok(v),
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    const QWEN2_CONFIG: &str = include_str!("../tests/qwen2_5-0_5b-config.json");
+
+    fn parse_qwen2(value: &serde_json::Value) -> io::Result<ModelConfig> {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        fs::write(file.path(), serde_json::to_vec(value).unwrap()).unwrap();
+        ModelConfig::parse(file.path())
+    }
+
+    #[test]
+    fn qwen2_5_checkpoint_config() {
+        let value = serde_json::from_str(QWEN2_CONFIG).unwrap();
+        let cfg = parse_qwen2(&value).unwrap();
+        assert_eq!(cfg.model_type, ModelType::Qwen2);
+        assert_eq!(cfg.head_dim(), 64);
+        assert_eq!(cfg.num_attention_heads, 14);
+        assert_eq!(cfg.num_key_value_heads, 2);
+        assert_eq!(cfg.max_position_embeddings, 32768);
+        assert!(cfg.tie_word_embeddings());
+        assert!(cfg.qkv_bias());
+        assert!(cfg.is_eos(151645));
+    }
+
+    #[test]
+    fn qwen2_rejects_unsupported_checkpoint_features() {
+        for (key, value, message) in [
+            (
+                "use_sliding_window",
+                serde_json::json!(true),
+                "sliding-window",
+            ),
+            (
+                "quantization_config",
+                serde_json::json!({"quant_method": "gptq"}),
+                "quantized",
+            ),
+            ("torch_dtype", serde_json::json!("float16"), "BF16"),
+            (
+                "rope_scaling",
+                serde_json::json!({
+                    "factor": 4.0, "low_freq_factor": 1.0, "high_freq_factor": 4.0,
+                    "original_max_position_embeddings": 8192
+                }),
+                "unscaled RoPE",
+            ),
+        ] {
+            let mut config: serde_json::Value = serde_json::from_str(QWEN2_CONFIG).unwrap();
+            config[key] = value;
+            let error = parse_qwen2(&config).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(error.to_string().contains(message), "{error}");
         }
     }
 }

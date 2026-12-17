@@ -5,6 +5,7 @@ use crate::TOKENS_PER_PAGE;
 pub struct LLama3;
 pub struct LLama4;
 pub struct KimiK2;
+pub struct Qwen2;
 
 pub trait Architecture: KVCacheConfig {}
 
@@ -13,6 +14,14 @@ impl Architecture for LLama3 {}
 impl Architecture for LLama4 {}
 
 impl Architecture for KimiK2 {}
+
+impl Architecture for Qwen2 {}
+
+impl KVCacheConfig for Qwen2 {
+    fn cache_page_layers(cfg: &ModelConfig) -> usize {
+        cfg.num_hidden_layers
+    }
+}
 
 pub trait KVCacheConfig {
     fn cache_page_layers(cfg: &ModelConfig) -> usize;

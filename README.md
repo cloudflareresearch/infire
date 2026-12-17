@@ -6,6 +6,8 @@ We're sharing it as a reference implementation for people interested in LLM infe
 
 Infire supports Llama 3.1, experimental Llama 4, and Kimi K2 text models. Its server accepts OpenAI-compatible chat and completion requests, and supports tensor and pipeline parallelism for multi-GPU setups. There's a Python API too.
 
+An experimental Qwen2.5 integration is available; see [its scope and validation steps](docs/qwen2.md).
+
 ## Getting started
 
 You'll need an NVIDIA GPU, driver, CUDA toolkit 13.0 or newer, a Rust toolchain, and a supported model. No weights are included. Point `--model-path` at a model directory containing its config, tokenizer, and weights. See [development setup](docs/DEVELOPING.md) for build and test instructions.
